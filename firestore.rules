@@ -1,0 +1,7 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Nobody can touch the database directly; only the Cloud Functions (admin) can.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
