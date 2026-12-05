@@ -59,9 +59,10 @@ object Backend {
     var demo = true
         private set
 
-    fun init(ctx: Context) {
-        demo = FirebaseApp.getApps(ctx.applicationContext).isEmpty()
-    }
+   fun init(ctx: Context) {
+    demo = BuildConfig.DEBUG ||
+        FirebaseApp.getApps(ctx.applicationContext).isEmpty()
+}
 
     suspend fun token(): String =
         if (demo) "demo-token" else FirebaseMessaging.getInstance().token.await()
