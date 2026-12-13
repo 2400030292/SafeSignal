@@ -85,8 +85,8 @@ fun AlertScreen(onClose: () -> Unit) {
                 if (id.isEmpty()) onClose()
                 else scope.launch {
                     try {
-                        val token = Backend.token()
-                        Backend.call("ackAlert", mapOf("alertId" to id, "token" to token))
+                        val phone = Prefs.get(ctx).phone
+                        Backend.call("ackAlert", mapOf("alertId" to id, "phone" to phone))
                         Toast.makeText(ctx, "Faculty has been told you saw this", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
                         Toast.makeText(ctx, "Could not send 'seen' (no internet?)", Toast.LENGTH_SHORT).show()

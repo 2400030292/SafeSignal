@@ -7,6 +7,8 @@ import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Must match the region in functions/index.js */
 const val REGION = "asia-south1"
@@ -15,6 +17,14 @@ object Role {
     const val NONE = ""
     const val FACULTY = "faculty"
     const val STUDENT = "student"
+}
+
+data class SavedContact(val name: String, val phone: String)
+data class SavedGroup(val name: String, val contacts: List<SavedContact>)
+
+fun normalizePhone(raw: String): String {
+    val d = raw.filter { it.isDigit() }
+    return if (d.length > 10) d.takeLast(10) else d
 }
 
 class Prefs private constructor(ctx: Context) {
@@ -26,15 +36,43 @@ class Prefs private constructor(ctx: Context) {
     var name: String
         get() = sp.getString("name", "") ?: ""
         set(v) = sp.edit().putString("name", v).apply()
-    var group: String
-        get() = sp.getString("group", "") ?: ""
-        set(v) = sp.edit().putString("group", v).apply()
+    var phone: String
+        get() = sp.getString("phone", "") ?: ""
+        set(v) = sp.edit().putString("phone", v).apply()
     var facultyCode: String
         get() = sp.getString("fcode", "") ?: ""
         set(v) = sp.edit().putString("fcode", v).apply()
     var registered: Boolean
         get() = sp.getBoolean("registered", false)
         set(v) = sp.edit().putBoolean("registered", v).apply()
+
+    fun loadGroups(): List<SavedGroup> {
+        val raw = sp.getString("groups_json", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val cArr = o.optJSONArray("contacts") ?: JSONArray()
+                val contacts = (0 until cArr.length()).map { j ->
+                    val c = cArr.getJSONObject(j)
+                    SavedContact(c.optString("name"), c.optString("phone"))
+                }
+                SavedGroup(o.optString("name"), contacts)
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun saveGroups(groups: List<SavedGroup>) {
+        val arr = JSONArray()
+        groups.forEach { g ->
+            val cArr = JSONArray()
+            g.contacts.forEach { c ->
+                cArr.put(JSONObject().put("name", c.name).put("phone", c.phone))
+            }
+            arr.put(JSONObject().put("name", g.name).put("contacts", cArr))
+        }
+        sp.edit().putString("groups_json", arr.toString()).apply()
+    }
 
     companion object {
         @Volatile private var inst: Prefs? = null
@@ -53,16 +91,16 @@ class App : Application() {
 
 /**
  * Thin wrapper over the Firebase Cloud Functions in /functions.
- * If Firebase is not configured (no google-services.json) it runs in DEMO mode with fake data.
+ * Set FORCE_DEMO = false when your friend deploys functions/index.js to Firebase.
  */
 object Backend {
-    var demo = true
+    private const val FORCE_DEMO = false
+    var demo = false
         private set
 
-   fun init(ctx: Context) {
-    demo = BuildConfig.DEBUG ||
-        FirebaseApp.getApps(ctx.applicationContext).isEmpty()
-}
+    fun init(ctx: Context) {
+        demo = FORCE_DEMO || FirebaseApp.getApps(ctx.applicationContext).isEmpty()
+    }
 
     suspend fun token(): String =
         if (demo) "demo-token" else FirebaseMessaging.getInstance().token.await()
@@ -74,34 +112,33 @@ object Backend {
         return (r.data as? Map<String, Any?>) ?: emptyMap()
     }
 
-    // ---- demo data -------------------------------------------------------
-    private val names = listOf("Aarav", "Diya", "Karthik", "Meera", "Rahul", "Sneha", "Vikram", "Anjali", "Irfan", "Pooja")
     private val demoAlerts = mutableListOf<Map<String, Any?>>(
         mapOf("id" to "demo0", "message" to "Assignment 3 is due tomorrow 9 AM.\n\nLocation: Gandhi Nagar, Chennai",
-            "group" to "ALL", "createdAt" to System.currentTimeMillis() - 86_400_000L,
-            "total" to 120, "sent" to 118, "failed" to 2, "seenCount" to 97)
+            "group" to "CSE-A", "createdAt" to System.currentTimeMillis() - 86_400_000L,
+            "total" to 42, "matched" to 40, "sent" to 40, "failed" to 0, "seenCount" to 35)
     )
 
     private suspend fun demoCall(name: String, data: Map<String, Any?>): Map<String, Any?> {
-        delay(600)
+        delay(500)
         return when (name) {
-            "listGroups" -> mapOf("total" to 120, "groups" to listOf(
-                mapOf("name" to "CSE-A", "count" to 42), mapOf("name" to "CSE-B", "count" to 38),
-                mapOf("name" to "ECE-A", "count" to 40)))
-            "sendAlert" -> {
+            "verifyFaculty" -> mapOf("ok" to true)
+            "sendAlertToPhones" -> {
+                @Suppress("UNCHECKED_CAST")
+                val phones = (data["phones"] as? List<String>) ?: emptyList()
                 val id = "demo${demoAlerts.size}"
-                demoAlerts.add(mapOf("id" to id, "message" to data["message"], "group" to data["group"],
-                    "createdAt" to System.currentTimeMillis(), "total" to 120, "sent" to 118, "failed" to 2,
-                    "seenCount" to 0))
-                mapOf("alertId" to id, "total" to 120, "sent" to 118, "failed" to 2)
+                demoAlerts.add(mapOf("id" to id, "message" to data["message"], "group" to data["groupName"],
+                    "createdAt" to System.currentTimeMillis(), "total" to phones.size, "matched" to phones.size,
+                    "sent" to phones.size, "failed" to 0, "seenCount" to 0))
+                mapOf("alertId" to id, "total" to phones.size, "matched" to phones.size, "sent" to phones.size, "failed" to 0)
             }
             "listAlerts" -> mapOf("alerts" to demoAlerts.reversed())
             "getAlertStatus" -> {
                 val a = demoAlerts.firstOrNull { it["id"] == data["alertId"] } ?: demoAlerts.first()
-                mapOf("id" to a["id"], "message" to a["message"], "total" to 120, "sent" to 118, "failed" to 2,
-                    "seen" to names.take(6), "unseen" to names.drop(6))
+                mapOf("id" to a["id"], "message" to a["message"], "total" to a["total"], "matched" to a["matched"],
+                    "sent" to a["sent"], "failed" to a["failed"],
+                    "seen" to listOf("9876543210", "9876543211"), "unseen" to listOf("9876543212"))
             }
-            else -> mapOf("ok" to true) // registerStudent, ackAlert
+            else -> mapOf("ok" to true)
         }
     }
 

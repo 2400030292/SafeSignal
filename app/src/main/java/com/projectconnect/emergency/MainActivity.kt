@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,11 +18,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,7 +38,9 @@ import com.projectconnect.emergency.Backend.int
 import com.projectconnect.emergency.Backend.list
 import com.projectconnect.emergency.Backend.str
 import com.projectconnect.emergency.Backend.strings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -63,7 +67,9 @@ fun Root() {
         val want = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) want.add(Manifest.permission.POST_NOTIFICATIONS)
         if (role == Role.FACULTY) {
-            want.add(Manifest.permission.ACCESS_FINE_LOCATION); want.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            want.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            want.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            want.add(Manifest.permission.READ_CONTACTS)
         }
         val missing = want.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty() && role != Role.NONE) perms.launch(missing.toTypedArray())
@@ -85,7 +91,7 @@ fun Root() {
 
 @Composable
 private fun RoleCard(title: String, text: String, onClick: () -> Unit) {
-    Card(onClick = onClick, Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(3.dp),
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(3.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White)) {
         Column(Modifier.padding(20.dp)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Indigo)
@@ -100,47 +106,47 @@ fun RolePicker(onPick: (String) -> Unit) {
         Header("Project Connect", "Class alerts that cannot be missed")
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Who are you?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            RoleCard("I am a Student", "Receive alerts from my faculty on this phone.") { onPick(Role.STUDENT) }
-            RoleCard("I am Faculty", "Send messages and alerts to students, see who has seen them.") { onPick(Role.FACULTY) }
+            RoleCard("I am a Student", "No login needed. Just enter your phone number once to receive alerts.") { onPick(Role.STUDENT) }
+            RoleCard("I am Faculty", "Login to manage contact groups and send alerts to students.") { onPick(Role.FACULTY) }
         }
     }
 }
 
-// ---------------------------------------------------------------- STUDENT
+// ---------------------------------------------------------------- STUDENT (NO LOGIN)
 
 @Composable
 fun StudentScreen(onSwitchRole: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.get(ctx) }
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(prefs.name) }
-    var group by remember { mutableStateOf(prefs.group) }
+    var phone by remember { mutableStateOf(prefs.phone) }
     var registered by remember { mutableStateOf(prefs.registered) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
-        Header("Student", if (registered) "Registered: ${prefs.name} (${prefs.group})" else "Register once to get alerts")
+        Header("Student", if (registered) "Alerts active for ${prefs.phone}" else "One-time setup (no login)")
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(group, { group = it }, label = { Text("Class / group (e.g. CSE-A)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(phone, { phone = it }, label = { Text("Your phone number") },
+                        placeholder = { Text("e.g. 9876543210") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(
-                        enabled = !busy && name.isNotBlank() && group.isNotBlank(),
+                        enabled = !busy && normalizePhone(phone).length >= 7,
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                         onClick = {
                             busy = true; error = ""
                             scope.launch {
                                 try {
-                                    Backend.call("registerStudent", mapOf("name" to name.trim(), "group" to group.trim(), "token" to Backend.token()))
-                                    prefs.name = name.trim(); prefs.group = group.trim().uppercase(); prefs.registered = true
+                                    val norm = normalizePhone(phone)
+                                    Backend.call("registerStudent", mapOf("phone" to norm, "token" to Backend.token()))
+                                    prefs.phone = norm; prefs.registered = true
                                     registered = true
-                                } catch (e: Exception) { error = "Registration failed: ${e.message}. Check internet." }
+                                } catch (e: Exception) { error = "Setup failed: ${e.message}. Check internet." }
                                 busy = false
                             }
                         }
-                    ) { Text(if (busy) "Please wait…" else if (registered) "Update registration" else "Register") }
+                    ) { Text(if (busy) "Activating…" else if (registered) "Update phone number" else "Activate Alerts") }
                     if (error.isNotEmpty()) Text(error, color = Alert)
                 }
             }
@@ -149,7 +155,7 @@ fun StudentScreen(onSwitchRole: () -> Unit) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.CheckCircle, null, tint = Ok)
                     Spacer(Modifier.width(10.dp))
-                    Text("You are all set. Alerts will reach you even when the app is closed.")
+                    Text("All set! You will receive faculty alerts on ${prefs.phone}, even when the app is closed.")
                 }
             }
 
@@ -182,6 +188,12 @@ fun FacultyScreen(onSwitchRole: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    var groups by remember { mutableStateOf(prefs.loadGroups()) }
+
+    fun updateGroups(newList: List<SavedGroup>) {
+        groups = newList
+        prefs.saveGroups(newList)
+    }
 
     if (!loggedIn) {
         Column(Modifier.fillMaxSize()) {
@@ -196,7 +208,7 @@ fun FacultyScreen(onSwitchRole: () -> Unit) {
                                 busy = true; error = ""
                                 scope.launch {
                                     try {
-                                        Backend.call("listGroups", mapOf("code" to code.trim()))
+                                        Backend.call("verifyFaculty", mapOf("code" to code.trim()))
                                         prefs.facultyCode = code.trim(); prefs.name = name.trim()
                                         loggedIn = true
                                     } catch (e: Exception) { error = e.message ?: "Login failed" }
@@ -217,14 +229,19 @@ fun FacultyScreen(onSwitchRole: () -> Unit) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(tab == 0, { tab = 0 }, icon = { Icon(Icons.Default.Notifications, null) }, label = { Text("Send") })
-                NavigationBarItem(tab == 1, { tab = 1 }, icon = { Icon(Icons.Default.CheckCircle, null) }, label = { Text("History") })
+                NavigationBarItem(tab == 1, { tab = 1 }, icon = { Icon(Icons.Default.Person, null) }, label = { Text("Groups") })
+                NavigationBarItem(tab == 2, { tab = 2 }, icon = { Icon(Icons.Default.CheckCircle, null) }, label = { Text("History") })
             }
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Header(if (tab == 0) "Send alert" else "History", "Logged in as ${prefs.name}")
+            Header(when (tab) { 0 -> "Send alert"; 1 -> "Saved groups"; else -> "History" }, "Logged in as ${prefs.name}")
             Box(Modifier.weight(1f)) {
-                if (tab == 0) SendTab(prefs.facultyCode, prefs.name) else HistoryTab(prefs.facultyCode)
+                when (tab) {
+                    0 -> SendTab(prefs.facultyCode, prefs.name, groups)
+                    1 -> GroupsTab(groups, ::updateGroups)
+                    else -> HistoryTab(prefs.facultyCode)
+                }
             }
             TextButton(onClick = onSwitchRole, Modifier.align(Alignment.CenterHorizontally)) { Text("Logout") }
         }
@@ -239,12 +256,10 @@ private val templates = listOf(
 )
 
 @Composable
-fun SendTab(code: String, facultyName: String) {
+fun SendTab(code: String, facultyName: String, groups: List<SavedGroup>) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var groups by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    var total by remember { mutableIntStateOf(0) }
-    var group by remember { mutableStateOf("ALL") }
+    var selectedGroup by remember { mutableStateOf("ALL") }
     var message by remember { mutableStateOf("") }
     var urgent by remember { mutableStateOf(true) }
     var withLocation by remember { mutableStateOf(true) }
@@ -253,12 +268,9 @@ fun SendTab(code: String, facultyName: String) {
     var result by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        try {
-            val r = Backend.call("listGroups", mapOf("code" to code))
-            total = r.int("total")
-            groups = r.list("groups").associate { it.str("name") to it.int("count") }
-        } catch (_: Exception) { }
+    val targetPhones = remember(selectedGroup, groups) {
+        if (selectedGroup == "ALL") groups.flatMap { it.contacts }.map { it.phone }.distinct()
+        else groups.firstOrNull { it.name == selectedGroup }?.contacts?.map { it.phone }?.distinct() ?: emptyList()
     }
 
     fun send() {
@@ -272,15 +284,15 @@ fun SendTab(code: String, facultyName: String) {
                     openAlertScreen(ctx)
                     result = "TEST MODE: shown on this phone only. Nothing was sent.\n\n$body"
                 } else {
-                    val r = Backend.call("sendAlert", mapOf(
-                        "code" to code, "group" to group, "message" to body, "urgent" to urgent, "from" to facultyName))
-                    if (Backend.demo) { // let you see the student side on the same phone
+                    val r = Backend.call("sendAlertToPhones", mapOf(
+                        "code" to code, "groupName" to selectedGroup, "phones" to targetPhones,
+                        "message" to body, "urgent" to urgent, "from" to facultyName))
+                    if (Backend.demo) {
                         showAlert(ctx, "", if (urgent) "URGENT: $facultyName" else "Message from $facultyName", body, urgent)
                         openAlertScreen(ctx)
                     }
-                    result = "Sent to ${r.int("sent")} of ${r.int("total")} students" +
-                        (if (r.int("failed") > 0) " (${r.int("failed")} failed)" else "") +
-                        ". See the History tab for who has seen it.\n\n$body"
+                    result = "Sent to ${r.int("sent")} of ${r.int("matched")} active students " +
+                        "(out of ${r.int("total")} numbers in $selectedGroup).\n\n$body"
                 }
             } catch (e: Exception) { result = "Failed: ${e.message}" }
             busy = false
@@ -302,10 +314,19 @@ fun SendTab(code: String, facultyName: String) {
 
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("1. Who gets it? ($total students)", fontWeight = FontWeight.SemiBold)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(group == "ALL", { group = "ALL" }, label = { Text("ALL ($total)") })
-                    groups.forEach { (g, n) -> FilterChip(group == g, { group = g }, label = { Text("$g ($n)") }) }
+                Text("1. Who gets it? (${targetPhones.size} numbers)", fontWeight = FontWeight.SemiBold)
+                if (groups.isEmpty()) {
+                    Text("No saved groups yet. Open the Groups tab to import contacts or paste an Excel list.",
+                        color = Alert, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val allCount = groups.flatMap { it.contacts }.map { it.phone }.distinct().size
+                        FilterChip(selectedGroup == "ALL", { selectedGroup = "ALL" }, label = { Text("ALL ($allCount)") })
+                        groups.forEach { g ->
+                            FilterChip(selectedGroup == g.name, { selectedGroup = g.name },
+                                label = { Text("${g.name} (${g.contacts.size})") })
+                        }
+                    }
                 }
                 Text("2. Message", fontWeight = FontWeight.SemiBold)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -338,7 +359,7 @@ fun SendTab(code: String, facultyName: String) {
         }
 
         Button(
-            enabled = !busy && message.isNotBlank(),
+            enabled = !busy && message.isNotBlank() && (test || targetPhones.isNotEmpty()),
             modifier = Modifier.fillMaxWidth().height(58.dp),
             colors = ButtonDefaults.buttonColors(containerColor = if (test) Indigo else Alert),
             onClick = { if (test) send() else confirm = true }
@@ -351,11 +372,180 @@ fun SendTab(code: String, facultyName: String) {
 
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Send to ${if (group == "ALL") "ALL students" else group}?") },
+        title = { Text("Send to $selectedGroup (${targetPhones.size} numbers)?") },
         text = { Text(message) },
         confirmButton = { TextButton(onClick = { confirm = false; send() }) { Text("SEND NOW", color = Alert) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
     )
+}
+
+@Composable
+fun GroupsTab(groups: List<SavedGroup>, onUpdate: (List<SavedGroup>) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var editingGroup by remember { mutableStateOf<String?>(null) }
+    var showNewGroup by remember { mutableStateOf(false) }
+    var showPaste by remember { mutableStateOf(false) }
+    var showAddOne by remember { mutableStateOf(false) }
+
+    val current = groups.firstOrNull { it.name == editingGroup }
+    if (current != null) {
+        fun replaceContacts(list: List<SavedContact>) {
+            val merged = list.distinctBy { it.phone }
+            onUpdate(groups.map { if (it.name == current.name) it.copy(contacts = merged) else it })
+        }
+
+        Column(Modifier.fillMaxSize().padding(12.dp)) {
+            TextButton(onClick = { editingGroup = null }) { Text("< Back to groups") }
+            Text("${current.name} (${current.contacts.size} contacts)", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { showAddOne = true }) { Text("Add") }
+                OutlinedButton(onClick = { showPaste = true }) { Text("Paste Excel") }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val imported = readDeviceContacts(ctx)
+                        if (imported.isEmpty()) Toast.makeText(ctx, "No contacts found or permission denied", Toast.LENGTH_SHORT).show()
+                        else {
+                            replaceContacts(current.contacts + imported)
+                            Toast.makeText(ctx, "Imported ${imported.size} contacts", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }) { Text("Phone Contacts") }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            LazyColumn {
+                items(current.contacts, key = { it.phone }) { c ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(c.name, fontWeight = FontWeight.Medium)
+                            Text(c.phone, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
+                        IconButton(onClick = { replaceContacts(current.contacts.filterNot { it.phone == c.phone }) }) {
+                            Icon(Icons.Default.Delete, "Delete")
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+
+        if (showAddOne) {
+            var cName by remember { mutableStateOf("") }
+            var cPhone by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showAddOne = false },
+                title = { Text("Add contact") },
+                text = {
+                    Column {
+                        OutlinedTextField(cName, { cName = it }, label = { Text("Name") }, singleLine = true)
+                        OutlinedTextField(cPhone, { cPhone = it }, label = { Text("Phone") }, singleLine = true)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val p = normalizePhone(cPhone)
+                        if (p.length >= 7) {
+                            replaceContacts(current.contacts + SavedContact(cName.ifBlank { p }, p))
+                            showAddOne = false
+                        } else Toast.makeText(ctx, "Enter valid phone", Toast.LENGTH_SHORT).show()
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showAddOne = false }) { Text("Cancel") } }
+            )
+        }
+
+        if (showPaste) {
+            var text by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showPaste = false },
+                title = { Text("Paste Excel / CSV") },
+                text = {
+                    Column {
+                        Text("One per line: Name,Phone (or just Phone)", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(text, { text = it }, modifier = Modifier.height(200.dp))
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val added = text.lines().mapNotNull { line ->
+                            val parts = line.split(',', '\t', ';').map { it.trim() }.filter { it.isNotEmpty() }
+                            when {
+                                parts.size >= 2 -> normalizePhone(parts[1]).takeIf { it.length >= 7 }?.let { SavedContact(parts[0], it) }
+                                parts.size == 1 -> normalizePhone(parts[0]).takeIf { it.length >= 7 }?.let { SavedContact(it, it) }
+                                else -> null
+                            }
+                        }
+                        replaceContacts(current.contacts + added)
+                        Toast.makeText(ctx, "Added ${added.size} contacts", Toast.LENGTH_SHORT).show()
+                        showPaste = false
+                    }) { Text("Import") }
+                },
+                dismissButton = { TextButton(onClick = { showPaste = false }) { Text("Cancel") } }
+            )
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Button(onClick = { showNewGroup = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Create New Group") }
+        Spacer(Modifier.height(8.dp))
+        if (groups.isEmpty()) Text("No groups yet. Create one (e.g. CSE-A) and add contacts.", Modifier.padding(16.dp))
+        LazyColumn {
+            items(groups, key = { it.name }) { g ->
+                Card(onClick = { editingGroup = g.name }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(g.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text("${g.contacts.size} contacts", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
+                        IconButton(onClick = { onUpdate(groups.filterNot { it.name == g.name }) }) {
+                            Icon(Icons.Default.Delete, "Delete group")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewGroup) {
+        var gName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewGroup = false },
+            title = { Text("New group") },
+            text = { OutlinedTextField(gName, { gName = it }, label = { Text("Group name (e.g. CSE-A)") }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = gName.trim()
+                    if (n.isNotEmpty() && groups.none { it.name.equals(n, ignoreCase = true) }) {
+                        onUpdate(groups + SavedGroup(n, emptyList()))
+                        editingGroup = n
+                        showNewGroup = false
+                    }
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showNewGroup = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+suspend fun readDeviceContacts(ctx: Context): List<SavedContact> = withContext(Dispatchers.IO) {
+    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
+        return@withContext emptyList()
+    val list = mutableListOf<SavedContact>()
+    ctx.contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+        null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+    )?.use { c ->
+        while (c.moveToNext()) {
+            val name = c.getString(0) ?: ""
+            val phone = normalizePhone(c.getString(1) ?: "")
+            if (phone.length >= 7) list.add(SavedContact(name.ifBlank { phone }, phone))
+        }
+    }
+    list.distinctBy { it.phone }
 }
 
 @Composable
@@ -383,7 +573,7 @@ fun HistoryTab(code: String) {
                 Column(Modifier.padding(14.dp)) {
                     Text(d.str("message"))
                     Spacer(Modifier.height(8.dp))
-                    Text("Sent to ${d.int("sent")} of ${d.int("total")}  |  failed ${d.int("failed")}", fontWeight = FontWeight.Bold)
+                    Text("Sent to ${d.int("sent")} of ${d.int("matched")} active (${d.int("total")} in group)", fontWeight = FontWeight.Bold)
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))) {

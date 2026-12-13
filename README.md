@@ -21,17 +21,17 @@ Student app --> "seen" --> Cloud Function --> History tab on faculty phone
 4. Build > Firestore Database > Create database (production mode, region `asia-south1` Mumbai).
 5. Upgrade to the **Blaze** plan. Cloud Functions require it. A card is needed, but a class of 300 stays inside the free quota (about Rs 0).
 
-### B. Deploy the backend
+### B. Deploy the backend (for your friend)
 Install Node 20 and run, in `d:\Project Connect`:
 ```
 npm install -g firebase-tools
 firebase login
-firebase use --add            # pick your project
+firebase use safesignal-b3fd0
 firebase functions:secrets:set FACULTY_CODE     # type the secret code for faculty
 cd functions && npm install && cd ..
 firebase deploy --only functions,firestore
 ```
-Faculty log in to the app with that FACULTY_CODE. Keep it private.
+Faculty log in to the app with that `FACULTY_CODE`. Keep it private.
 
 ### C. Build the app
 Open the folder in Android Studio, let it sync, and run on a phone. Delete the two empty files `SmsSender.kt` and `DeliveryUi.kt` if you like.
