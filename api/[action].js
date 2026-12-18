@@ -37,6 +37,13 @@ module.exports = async (req, res) => {
       return res.json({ ok: true, phone });
     }
 
+    if (action === "checkUpdate") {
+      return res.json({
+        versionCode: Number(process.env.LATEST_VERSION_CODE || 2),
+        apkUrl: process.env.APK_DOWNLOAD_URL || "",
+      });
+    }
+
     if (action === "verifyFaculty") {
       requireFaculty(data.code);
       return res.json({ ok: true });

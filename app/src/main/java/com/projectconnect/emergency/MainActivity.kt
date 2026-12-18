@@ -61,11 +61,27 @@ fun Root() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.get(ctx) }
     var role by remember { mutableStateOf(prefs.role) }
+    var updateUrl by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        if (!Backend.demo) {
+            try {
+                val r = Backend.call("checkUpdate", emptyMap())
+                val latest = r.int("versionCode")
+                val url = r.str("apkUrl")
+                val current = ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode.toInt()
+                if (latest > current && url.isNotBlank()) updateUrl = url
+            } catch (_: Exception) { }
+        }
+    }
 
     val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     LaunchedEffect(role) {
         val want = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) want.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (role == Role.STUDENT) {
+            want.add(if (Build.VERSION.SDK_INT >= 30) Manifest.permission.READ_PHONE_NUMBERS else Manifest.permission.READ_PHONE_STATE)
+        }
         if (role == Role.FACULTY) {
             want.add(Manifest.permission.ACCESS_FINE_LOCATION)
             want.add(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -87,6 +103,19 @@ fun Root() {
             }
         }
     }
+
+    if (updateUrl.isNotEmpty()) AlertDialog(
+        onDismissRequest = { updateUrl = "" },
+        title = { Text("Update Available") },
+        text = { Text("A newer version of Project Connect is available. Tap Update to download and install it.") },
+        confirmButton = {
+            TextButton(onClick = {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(updateUrl)))
+                updateUrl = ""
+            }) { Text("Update Now") }
+        },
+        dismissButton = { TextButton(onClick = { updateUrl = "" }) { Text("Later") } }
+    )
 }
 
 @Composable
@@ -114,12 +143,22 @@ fun RolePicker(onPick: (String) -> Unit) {
 
 // ---------------------------------------------------------------- STUDENT (NO LOGIN)
 
+@Suppress("MissingPermission", "DEPRECATION")
+fun detectSimPhone(ctx: Context): String {
+    val perm = if (Build.VERSION.SDK_INT >= 30) Manifest.permission.READ_PHONE_NUMBERS else Manifest.permission.READ_PHONE_STATE
+    if (ContextCompat.checkSelfPermission(ctx, perm) != PackageManager.PERMISSION_GRANTED) return ""
+    return try {
+        val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        normalizePhone(tm.line1Number ?: "").takeIf { it.length >= 7 } ?: ""
+    } catch (_: Exception) { "" }
+}
+
 @Composable
 fun StudentScreen(onSwitchRole: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.get(ctx) }
     val scope = rememberCoroutineScope()
-    var phone by remember { mutableStateOf(prefs.phone) }
+    var phone by remember { mutableStateOf(prefs.phone.ifBlank { detectSimPhone(ctx) }) }
     var registered by remember { mutableStateOf(prefs.registered) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }

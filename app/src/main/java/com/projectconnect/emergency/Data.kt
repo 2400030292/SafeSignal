@@ -14,7 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** Replace with your Vercel deployment URL (e.g. https://project-connect.vercel.app) */
-const val API_BASE_URL = "https://YOUR-VERCEL-APP.vercel.app"
+const val API_BASE_URL = "https://safesignal-eosin.vercel.app"
 
 object Role {
     const val NONE = ""
