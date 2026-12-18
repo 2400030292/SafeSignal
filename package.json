@@ -1,0 +1,7 @@
+{
+  "name": "project-connect-api",
+  "private": true,
+  "dependencies": {
+    "firebase-admin": "^12.6.0"
+  }
+}

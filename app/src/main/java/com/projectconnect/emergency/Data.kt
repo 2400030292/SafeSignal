@@ -3,15 +3,18 @@ package com.projectconnect.emergency
 import android.app.Application
 import android.content.Context
 import com.google.firebase.FirebaseApp
-import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
-/** Must match the region in functions/index.js */
-const val REGION = "asia-south1"
+/** Replace with your Vercel deployment URL (e.g. https://project-connect.vercel.app) */
+const val API_BASE_URL = "https://YOUR-VERCEL-APP.vercel.app"
 
 object Role {
     const val NONE = ""
@@ -107,9 +110,51 @@ object Backend {
 
     suspend fun call(name: String, data: Map<String, Any?>): Map<String, Any?> {
         if (demo) return demoCall(name, data)
-        val r = FirebaseFunctions.getInstance(REGION).getHttpsCallable(name).call(data).await()
-        @Suppress("UNCHECKED_CAST")
-        return (r.data as? Map<String, Any?>) ?: emptyMap()
+        return withContext(Dispatchers.IO) {
+            val conn = (URL("$API_BASE_URL/api/$name").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                doOutput = true
+            }
+            conn.outputStream.use { it.write(toJson(data).toString().toByteArray()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.readText().orEmpty()
+            val json = if (body.isNotBlank()) JSONObject(body) else JSONObject()
+            if (code !in 200..299) throw Exception(json.optString("error", "Server error $code"))
+            fromJson(json)
+        }
+    }
+
+    private fun toJson(map: Map<String, Any?>): JSONObject {
+        val obj = JSONObject()
+        map.forEach { (k, v) ->
+            when (v) {
+                is List<*> -> obj.put(k, JSONArray(v))
+                else -> obj.put(k, v)
+            }
+        }
+        return obj
+    }
+
+    private fun fromJson(obj: JSONObject): Map<String, Any?> {
+        val map = mutableMapOf<String, Any?>()
+        obj.keys().forEach { k ->
+            when (val v = obj.get(k)) {
+                is JSONObject -> map[k] = fromJson(v)
+                is JSONArray -> map[k] = (0 until v.length()).map { i ->
+                    when (val item = v.get(i)) {
+                        is JSONObject -> fromJson(item)
+                        else -> item
+                    }
+                }
+                JSONObject.NULL -> map[k] = null
+                else -> map[k] = v
+            }
+        }
+        return map
     }
 
     private val demoAlerts = mutableListOf<Map<String, Any?>>(

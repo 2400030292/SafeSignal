@@ -21,17 +21,15 @@ Student app --> "seen" --> Cloud Function --> History tab on faculty phone
 4. Build > Firestore Database > Create database (production mode, region `asia-south1` Mumbai).
 5. Upgrade to the **Blaze** plan. Cloud Functions require it. A card is needed, but a class of 300 stays inside the free quota (about Rs 0).
 
-### B. Deploy the backend (for your friend)
-Install Node 20 and run, in `d:\Project Connect`:
-```
-npm install -g firebase-tools
-firebase login
-firebase use safesignal-b3fd0
-firebase functions:secrets:set FACULTY_CODE     # type the secret code for faculty
-cd functions && npm install && cd ..
-firebase deploy --only functions,firestore
-```
-Faculty log in to the app with that `FACULTY_CODE`. Keep it private.
+### B. Deploy the backend for FREE on Vercel (no credit card!)
+1. In Firebase Console (**Project Settings > Service accounts**), click **Generate new private key** to download a JSON file.
+2. Push this repo to GitHub.
+3. Go to https://vercel.com, sign in with GitHub, click **Add New > Project**, and import your repo.
+4. In Vercel **Environment Variables**, add:
+   - `FACULTY_CODE` = your secret faculty password (e.g. `1234`)
+   - `FIREBASE_SERVICE_ACCOUNT` = paste the entire contents of the Service Account JSON file from step 1.
+5. Click **Deploy**. Copy your Vercel URL (e.g. `https://project-connect.vercel.app`).
+6. Paste that URL into `API_BASE_URL` in `app/src/main/java/com/projectconnect/emergency/Data.kt`.
 
 ### C. Build the app
 Open the folder in Android Studio, let it sync, and run on a phone. Delete the two empty files `SmsSender.kt` and `DeliveryUi.kt` if you like.
